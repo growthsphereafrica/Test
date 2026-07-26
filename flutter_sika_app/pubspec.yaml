@@ -1,0 +1,64 @@
+name: flutter_sika_app
+description: "Business Padi (Sika App) - Voice-enabled & keypad-enabled income and expense tracking cross-platform app for Android, iOS, and Web."
+publish_to: 'none'
+version: 2.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # HTTP & Auth Storage (replaces Supabase)
+  http: ^1.2.0
+  flutter_secure_storage: ^9.2.0
+
+  # State Management
+  flutter_riverpod: ^2.6.0
+
+  # Sound & Audio
+  audioplayers: ^6.1.0
+
+  # Speech Recognition
+  speech_to_text: ^7.0.0
+
+  # Data Viz & Charts
+  fl_chart: ^0.70.0
+
+  # Utilities & Helpers
+  intl: ^0.20.2
+  uuid: ^4.5.1
+  google_fonts: ^6.2.1
+  shared_preferences: ^2.3.2
+
+  # Receipts, QR Code, PDF & Sharing
+  qr_flutter: ^4.1.0
+  pdf: ^3.11.1
+  printing: ^5.13.2
+  share_plus: ^10.1.0
+  url_launcher: ^6.3.2
+
+  # Data Export
+  csv: ^6.0.0
+  excel: ^4.0.6
+  path_provider: ^2.1.4
+  file_saver: ^0.2.14
+
+  # Icons
+  cupertino_icons: ^1.0.8
+  image_picker: ^1.2.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/audio/
+    - assets/images/

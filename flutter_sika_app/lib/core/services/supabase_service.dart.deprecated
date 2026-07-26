@@ -1,0 +1,322 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../config/constants.dart';
+import '../../data/models/transaction.dart';
+import '../../data/models/inventory_item.dart';
+import '../../data/models/profile.dart';
+
+class SupabaseService {
+  static final SupabaseService instance = SupabaseService._internal();
+  SupabaseService._internal();
+
+  SupabaseClient get client => Supabase.instance.client;
+  User? get currentUser => client.auth.currentUser;
+  bool get isAuthenticated => currentUser != null;
+
+  static Future<void> initialize() async {
+    await Supabase.initialize(
+      url: AppConstants.supabaseUrl,
+      anonKey: AppConstants.supabaseAnonKey,
+    );
+  }
+
+  // --- AUTHENTICATION ---
+  Future<AuthResponse> signUpWithEmail(String email, String password) async {
+    return await client.auth.signUp(email: email, password: password);
+  }
+
+  Future<AuthResponse> signInWithEmail(String email, String password) async {
+    return await client.auth.signInWithPassword(email: email, password: password);
+  }
+
+  Future<void> signOut() async {
+    await client.auth.signOut();
+  }
+
+  /// Phone-based auth: converts phone digits to email/password (matches web Edge Function)
+  /// email = bp{digits}@gmail.com, password = digits
+  Future<Map<String, dynamic>?> phoneAuth({
+    required String digits,
+    required String action,
+    String? referralCode,
+  }) async {
+    final email = 'bp$digits@gmail.com';
+    final password = digits;
+
+    try {
+      if (action == 'signup') {
+        // Try to create user; if already exists, just sign in
+        try {
+          await client.auth.signUp(email: email, password: password);
+        } catch (_) {
+          // User may already exist — fall through to sign in
+        }
+      }
+
+      final response = await client.auth.signInWithPassword(email: email, password: password);
+      return {
+        'session': response.session,
+        'user': response.user,
+      };
+    } catch (e) {
+      return {'error': e.toString()};
+    }
+  }
+
+  // --- SUBSCRIPTIONS ---
+  Future<SubscriptionModel?> fetchSubscription() async {
+    final userId = currentUser?.id;
+    if (userId == null) return null;
+
+    try {
+      final response = await client
+          .from('subscriptions')
+          .select()
+          .eq('user_id', userId)
+          .maybeSingle();
+      if (response == null) return null;
+      return SubscriptionModel.fromJson(response);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> upsertSubscription({required String plan, String? billingCycle}) async {
+    final userId = currentUser?.id;
+    if (userId == null) return;
+
+    final updates = <String, dynamic>{
+      'plan': plan,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    if (plan == 'paid') {
+      updates['paid_at'] = DateTime.now().toIso8601String();
+    }
+    if (billingCycle != null) {
+      updates['billing_cycle'] = billingCycle;
+    }
+
+    await client.from('subscriptions').upsert({
+      'user_id': userId,
+      ...updates,
+    }, onConflict: 'user_id');
+  }
+
+  Future<void> updateBillingCycle(String cycle) async {
+    final userId = currentUser?.id;
+    if (userId == null) return;
+    await client.from('subscriptions').update({
+      'billing_cycle': cycle,
+      'updated_at': DateTime.now().toIso8601String(),
+    }).eq('user_id', userId);
+  }
+
+  // --- NOTIFICATIONS ---
+  Future<List<AppNotificationModel>> fetchNotifications() async {
+    final userId = currentUser?.id;
+    if (userId == null) return [];
+
+    try {
+      final response = await client
+          .from('notifications')
+          .select()
+          .eq('user_id', userId)
+          .order('created_at', ascending: false)
+          .limit(50);
+      return (response as List)
+          .map((json) => AppNotificationModel.fromJson(json))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> markNotificationRead(String id) async {
+    await client.from('notifications').update({'read': true}).eq('id', id);
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    final userId = currentUser?.id;
+    if (userId == null) return;
+    await client
+        .from('notifications')
+        .update({'read': true})
+        .eq('user_id', userId)
+        .eq('read', false);
+  }
+
+  // --- PENSION ---
+  Future<List<PensionContributionModel>> fetchPensionContributions() async {
+    final userId = currentUser?.id;
+    if (userId == null) return [];
+
+    try {
+      final response = await client
+          .from('pension_contributions')
+          .select()
+          .eq('user_id', userId);
+      return (response as List)
+          .map((json) => PensionContributionModel.fromJson(json))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> upsertPensionContribution({
+    required double amount,
+    required String monthYear,
+  }) async {
+    final userId = currentUser?.id;
+    if (userId == null) return;
+
+    await client.from('pension_contributions').upsert({
+      'user_id': userId,
+      'amount': amount,
+      'month_year': monthYear,
+    }, onConflict: 'user_id,month_year');
+  }
+
+  // --- PROFILES ---
+  Future<ProfileModel?> fetchProfile() async {
+    final userId = currentUser?.id;
+    if (userId == null) return null;
+
+    try {
+      final response = await client
+          .from('profiles')
+          .select()
+          .eq('user_id', userId)
+          .maybeSingle();
+      if (response == null) return null;
+      return ProfileModel.fromJson(response);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> updateProfile({
+    String? phone,
+    String? momo,
+    String? referralCode,
+  }) async {
+    final userId = currentUser?.id;
+    if (userId == null) return;
+
+    final updates = <String, dynamic>{};
+    if (phone != null) updates['phone'] = phone;
+    if (momo != null) updates['momo'] = momo;
+    if (referralCode != null) updates['referral_code'] = referralCode;
+
+    if (updates.isNotEmpty) {
+      await client.from('profiles').upsert({
+        'user_id': userId,
+        ...updates,
+      }, onConflict: 'user_id');
+    }
+  }
+
+  // --- TRANSACTIONS ---
+  Future<List<TransactionModel>> fetchTransactions() async {
+    final userId = currentUser?.id;
+    if (userId == null) return [];
+
+    final response = await client
+        .from('transactions')
+        .select()
+        .eq('user_id', userId)
+        .order('created_at', ascending: false);
+
+    return (response as List).map((json) => TransactionModel.fromJson(json)).toList();
+  }
+
+  Future<TransactionModel> addTransaction({
+    required double amount,
+    required String type,
+    String? category,
+    String? description,
+    String? rawText,
+    String? source,
+  }) async {
+    final userId = currentUser?.id ?? 'demo-user-id';
+    final payload = {
+      'amount': amount,
+      'type': type,
+      'category': category,
+      'description': description,
+      'raw_text': rawText,
+      'source': source ?? 'manual',
+      'user_id': userId,
+    };
+
+    final response = await client.from('transactions').insert(payload).select().single();
+    return TransactionModel.fromJson(response);
+  }
+
+  Future<void> deleteTransaction(String id) async {
+    await client.from('transactions').delete().eq('id', id);
+  }
+
+  // --- INVENTORY ---
+  Future<List<InventoryItemModel>> fetchInventoryItems() async {
+    final userId = currentUser?.id;
+    if (userId == null) return [];
+
+    final response = await client
+        .from('inventory_items')
+        .select()
+        .eq('user_id', userId)
+        .order('created_at', ascending: false);
+
+    final items = <InventoryItemModel>[];
+    for (final itemJson in response as List) {
+      final itemId = itemJson['id'] as String;
+      final movesResponse = await client
+          .from('stock_moves')
+          .select('qty_delta')
+          .eq('item_id', itemId);
+
+      double totalStock = 0.0;
+      for (final move in movesResponse as List) {
+        totalStock += (move['qty_delta'] as num).toDouble();
+      }
+
+      items.add(InventoryItemModel.fromJson(itemJson, stock: totalStock));
+    }
+
+    return items;
+  }
+
+  Future<InventoryItemModel> addInventoryItem({
+    required String name,
+    required String unit,
+    double? costPerUnit,
+  }) async {
+    final userId = currentUser?.id ?? 'demo-user-id';
+    final payload = {
+      'name': name,
+      'unit': unit,
+      'cost_per_unit': costPerUnit,
+      'user_id': userId,
+    };
+
+    final response = await client.from('inventory_items').insert(payload).select().single();
+    return InventoryItemModel.fromJson(response);
+  }
+
+  Future<void> addStockMove({
+    required String itemId,
+    required double qtyDelta,
+  }) async {
+    final userId = currentUser?.id ?? 'demo-user-id';
+    await client.from('stock_moves').insert({
+      'item_id': itemId,
+      'qty_delta': qtyDelta,
+      'user_id': userId,
+    });
+  }
+
+  Future<void> deleteInventoryItem(String id) async {
+    await client.from('stock_moves').delete().eq('item_id', id);
+    await client.from('inventory_items').delete().eq('id', id);
+  }
+}
